@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Tokhirtrade Chart</title>
+  <script src="https://cdn.jsdelivr.net/npm/klinecharts@9.8.12/dist/klinecharts.min.js"></script>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background-color: #151924; color: #d1d4dc;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+    #toolbar {
+      height: 46px; background: #1e222d;
+      display: flex; align-items: center;
+      padding: 0 8px; gap: 6px;
+      border-bottom: 1px solid #2a2e39;
+      box-sizing: border-box;
+    }
+    button {
+      background: #2a2e39; color: #d1d4dc;
+      border: none; padding: 7px 10px;
+      border-radius: 5px; font-size: 13px;
+      cursor: pointer;
+    }
+    button.active {
+      background: #2962ff; color: #ffffff; font-weight: 600;
+    }
+    #status {
+      margin-left: auto; font-size: 12px; color: #f0b90b;
+    }
+    #chart {
+      width: 100%;
+      height: calc(100vh - 46px);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="toolbar">
+    <button id="btn-BTC" class="active" onclick="setSymbol('BTC')">BTC/USDT</button>
+    <button id="btn-XAU" onclick="setSymbol('XAU')">XAU/USD</button>
+    <span style="color:#434651">|</span>
+    <button id="tf-1m" class="active" onclick="setIntervalTf('1m')">1m</button>
+    <button id="tf-5m" onclick="setIntervalTf('5m')">5m</button>
+    <button id="tf-15m" onclick="setIntervalTf('15m')">15m</button>
+    <button id="tf-1h" onclick="setIntervalTf('1h')">1h</button>
+    <span id="status">Yuklanmoqda...</span>
+  </div>
+
+  <div id="chart"></div>
+
+  <script>
+    const chartEl = document.getElementById('chart');
+    const statusEl = document.getElementById('status');
+
+    function resizeChart() {
+      chartEl.style.height = (window.innerHeight - 46) + 'px';
+    }
+    resizeChart();
+
+    const chart = klinecharts.init('chart');
+    chart.createIndicator('MA', false, { id: 'candle_pane' });
+    window.addEventListener('resize', () => {
+      resizeChart();
+      chart.resize();
+    });
+
+    let currentSymbol = 'BTC';
+    let currentTf = '1m';
+    let ws = null;
+    let timer = null;
+
+    async function loadMarket(sym, tf) {
+      statusEl.textContent = 'Yuklanmoqda...';
+      statusEl.style.color = '#f0b90b';
+
+      if (ws) { ws.close(); ws = null; }
+      if (timer) { clearInterval(timer); timer = null; }
+
+      // PAXGUSDT xalqaro 1 troya unsiya oltin (XAU/USD) narxi bilan bir xil yuradi
+      const pair = sym === 'BTC' ? 'BTCUSDT' : 'PAXGUSDT';
+
+      try {
+        const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${tf}&limit=200`);
+        const raw = await res.json();
+
+        const candles = raw.map(d => ({
+          timestamp: d[0],
+          open: parseFloat(d[1]),
+          high: parseFloat(d[2]),
+          low: parseFloat(d[3]),
+          close: parseFloat(d[4]),
+          volume: parseFloat(d[5])
+        }));
+
+        chart.applyNewData(candles);
+        statusEl.textContent = '● Jonli';
+        statusEl.style.color = '#089981';
+
+        // Jonli WebSocket ulanish
+        ws = new WebSocket(`wss://data-stream.binance.vision/ws/${pair.toLowerCase()}@kline_${tf}`);
+        ws.onmessage = (e) => {
+          const k = JSON.parse(e.data).k;
+          chart.updateData({
+            timestamp: k.t,
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: parseFloat(k.c),
+            volume: parseFloat(k.v)
+          });
+        };
+
+        // Agar WebSocket uzilsa, har 3 soniyada avtomatik yangilash
+        ws.onerror = () => {
+          timer = setInterval(async () => {
+            const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${tf}&limit=2`);
+            const d = await r.json();
+            const last = d[d.length - 1];
+            chart.updateData({
+              timestamp: last[0],
+              open: parseFloat(last[1]),
+              high: parseFloat(last[2]),
+              low: parseFloat(last[3]),
+              close: parseFloat(last[4]),
+              volume: parseFloat(last[5])
+            });
+          }, 3000);
+        };
+      } catch (err) {
+        statusEl.textContent = 'Internet xatosi';
+        statusEl.style.color = '#f23645';
+      }
+    }
+
+    function setSymbol(sym) {
+      currentSymbol = sym;
+      document.getElementById('btn-BTC').classList.toggle('active', sym === 'BTC');
+      document.getElementById('btn-XAU').classList.toggle('active', sym === 'XAU');
+      loadMarket(currentSymbol, currentTf);
+    }
+
+    function setIntervalTf(tf) {
+      currentTf = tf;
+      ['1m', '5m', '15m', '1h'].forEach(t => {
+        document.getElementById('tf-' + t).classList.toggle('active', t === tf);
+      });
+      loadMarket(currentSymbol, currentTf);
+    }
+
+    loadMarket(currentSymbol, currentTf);
+  </script>
+</body>
+</html>
